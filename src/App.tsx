@@ -99,7 +99,7 @@ function navigationFor(role: Role) {
   ];
   const setup = [{ key: "academic_setup" as NavKey, label: "Academic setup", icon: Settings }];
   if (role === "admin") return [...common, ...student, ...setup, ...academics, { key: "users" as NavKey, label: "User accounts", icon: ShieldCheck }];
-  if (role === "registrar") return [...common, ...student, ...setup, ...academics];
+  if (role === "registrar") return [...common, ...student, ...setup, ...academics, { key: "users" as NavKey, label: "Teacher accounts", icon: ShieldCheck }];
   if (role === "teacher") return [...common, ...academics.filter(x => ["attendance", "grades", "subjects"].includes(x.key))];
   return [...common, ...academics.filter(x => ["attendance", "grades", "subjects"].includes(x.key))];
 }
@@ -205,10 +205,49 @@ function SubjectsPage({role}:{role:Role}) {
 }
 
 function UsersPage({role}:{role:Role}) {
-  const [rows,setRows]=useState<any[]>([]);const [email,setEmail]=useState("");const [name,setName]=useState("");const [userRole,setUserRole]=useState<Role>("registrar");
-  async function load(){const {data}=await supabase.from("profiles").select("id,full_name,email,role,is_active,created_at").order("created_at",{ascending:false});setRows(data||[]);}
-  useEffect(()=>{load();},[]);
-  return <><PageTitle title="User accounts" subtitle="Review system users and their assigned access roles."/><div className="notice"><ShieldCheck size={20}/><div><strong>Account creation is controlled</strong><p>Create users through Supabase Authentication → Users, then assign their role in the profiles table. This avoids exposing privileged account creation keys in the browser.</p></div></div><div className="panel recent-panel"><div className="panel-head"><div><h2>Registered profiles</h2><p>System account directory</p></div><button className="secondary-btn" onClick={load}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><strong>{r.full_name}</strong></td><td>{r.email}</td><td>{roleLabel(r.role)}</td><td><span className="status-pill">{r.is_active?"Active":"Inactive"}</span></td></tr>)}</tbody></table></div></div></>;
+  const [rows,setRows]=useState<any[]>([]);
+  const [email,setEmail]=useState("");
+  const [name,setName]=useState("");
+  const [userRole,setUserRole]=useState<Role>(role === "admin" ? "registrar" : "teacher");
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  const [error,setError]=useState("");
+  const allowedRoles: Role[] = role === "admin" ? ["registrar","teacher"] : role === "registrar" ? ["teacher"] : [];
+  async function load(){
+    const query=supabase.from("profiles").select("id,full_name,email,role,is_active,created_at").order("created_at",{ascending:false});
+    const {data,error:e}=role === "admin" ? await query.in("role",["registrar","teacher"]) : await query.eq("role","teacher");
+    if(e) setError(e.message); else setRows(data||[]);
+  }
+  useEffect(()=>{load();},[role]);
+  async function createAccount(e:FormEvent){
+    e.preventDefault(); setBusy(true); setError(""); setMessage("");
+    const {data,error:e2}=await supabase.functions.invoke("create-staff-account",{body:{email:email.trim().toLowerCase(),full_name:name.trim(),role:userRole}});
+    if(e2){
+      let detail=e2.message;
+      try { const body=await e2.context?.json(); if(body?.error) detail=body.error; } catch {}
+      setError(detail);
+    } else if(data?.error) setError(data.error);
+    else { setMessage(`Invitation sent to ${email}. The user must open the email invitation to activate their account.`); setEmail(""); setName(""); await load(); }
+    setBusy(false);
+  }
+  return <>
+    <PageTitle title="User accounts" subtitle={role === "admin" ? "Create Registrar and Teacher accounts and manage the staff directory." : "Create Teacher accounts and manage the instructor directory."}/>
+    <div className="notice"><ShieldCheck size={20}/><div><strong>Role-based account creation</strong><p>{role === "admin" ? "As System Administrator, you can invite Registrars and Teachers." : "As Registrar, you can invite Teachers only. You cannot create or promote another Registrar or Administrator."} Invitations are sent by Supabase Auth. Account roles are assigned securely on the server.</p></div></div>
+    <div className="panel pad">
+      <h2>Create staff account</h2>
+      <p className="panel-sub">Enter the staff member's institutional email address. They will receive an email invitation to set up their account.</p>
+      <form onSubmit={createAccount} className="stack-form">
+        <div className="form-grid">
+          <Field label="Complete name"><input required maxLength={120} value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Juan Dela Cruz"/></Field>
+          <Field label="Institutional email"><input required type="email" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@ligao.edu.ph"/></Field>
+          <Field label="Account role"><select value={userRole} onChange={e=>setUserRole(e.target.value as Role)}>{allowedRoles.map(r=><option key={r} value={r}>{roleLabel(r)}</option>)}</select></Field>
+        </div>
+        {error&&<div className="error-box">{error}</div>}{message&&<div className="notice"><ShieldCheck size={18}/><span>{message}</span></div>}
+        <div><button className="primary-btn" disabled={busy}>{busy?"Sending invitation…":"＋ Create account and send invitation"}</button></div>
+      </form>
+    </div>
+    <div className="panel recent-panel"><div className="panel-head"><div><h2>{role === "admin" ? "Registrars and Teachers" : "Teachers"}</h2><p>{rows.length} staff profiles listed</p></div><button className="secondary-btn" onClick={load}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><strong>{r.full_name}</strong></td><td>{r.email}</td><td>{roleLabel(r.role)}</td><td><span className="status-pill">{r.is_active?"Active":"Inactive"}</span></td></tr>)}</tbody></table></div>{!rows.length&&<Empty title="No staff accounts found" text="New staff accounts will appear here after an invitation has been accepted and their profile is available."/>}</div>
+  </>;
 }
 
 function Login({error,onError}:{error:string;onError:(s:string)=>void}) {

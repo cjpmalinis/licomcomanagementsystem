@@ -21,7 +21,7 @@ A React + TypeScript + Vite frontend connected to Supabase. This is the initial 
 - GitHub Pages deployment
 
 ## 1. Create the Supabase project
-Create a new Supabase project. Open **SQL Editor**, paste all of `supabase/schema.sql`, and run it.
+Create a new Supabase project. Open **SQL Editor**, paste all of `supabase/schema_v2.sql` (or the updated `supabase/schema.sql`), and run it.
 
 The schema seeds these courses:
 - BSED MATH
@@ -46,15 +46,20 @@ set role = 'admin', full_name = 'System Administrator'
 where id = 'PASTE-USER-UUID-HERE';
 ```
 
-5. Create other users in Supabase Auth. The trigger creates a profile with the default `student` role. Update the role for staff:
-```sql
-update public.profiles set role='registrar', full_name='Registrar Name'
-where email='registrar@example.com';
-
-update public.profiles set role='teacher', full_name='Instructor Name'
-where email='teacher@example.com';
+5. Deploy the secure staff-account Edge Function from this project:
+```bash
+supabase login
+supabase link --project-ref YOUR_PROJECT_REF
+supabase functions deploy create-staff-account
 ```
-6. Link each student login to a student record:
+The function uses Supabase's server-side `SUPABASE_SERVICE_ROLE_KEY` secret. Do not add this key to `.env`, GitHub Pages secrets, or frontend code. Supabase provides the required secrets to deployed Edge Functions by default.
+6. Account creation is managed inside the application:
+   - **Admin** can create Registrar and Teacher accounts.
+   - **Registrar** can create Teacher accounts only.
+   - **Teachers** cannot create accounts.
+   - The invited staff member receives an email invitation to activate their account.
+   - The Edge Function verifies the signed-in user's active profile and enforces the role hierarchy on the server. Do not rely only on hiding frontend controls.
+7. Link each student login to a student record:
 ```sql
 update public.students
 set profile_id = (select id from public.profiles where email='student@example.com')
@@ -146,7 +151,7 @@ This is a deployable starter application, not yet a complete production registra
 
 
 ## Registrar milestone: academic setup
-After running `supabase/schema.sql`, also run `supabase/registrar_milestone.sql` in the Supabase SQL Editor.
+The updated consolidated `supabase/schema_v2.sql` already includes the Registrar/Admin profile-directory permission. Do not run the old `registrar_milestone.sql` after it.
 
 Sign in as an `admin` or `registrar`, then open **Academic setup**:
 1. Create the academic year and semester (for example, 2026-2027 · 1st Semester).
@@ -155,3 +160,7 @@ Sign in as an `admin` or `registrar`, then open **Academic setup**:
 4. Open **Enrollment** and add students to individual subject offerings. This individual-offering model supports irregular students who take subjects across different blocks.
 
 Before setting up offerings, make sure instructor accounts already exist in Supabase Authentication and their `profiles.role` is set to `teacher`. The Registrar Academic Setup screen lists active teacher profiles for assignment.
+
+
+## Staff account management deployment
+The `supabase/functions/create-staff-account/index.ts` Edge Function securely invites staff users and assigns their profile role. Deploy it after linking the Supabase CLI to your project. The function checks the caller's active profile on every request: Admin may invite Registrar or Teacher; Registrar may invite Teacher only. Public sign-up should remain disabled for this institution-managed workflow. Configure the Auth email invitation template and allowed redirect URLs in Supabase Authentication settings so invitees can complete activation and return to the deployed application.
